@@ -117,13 +117,13 @@ class Hub:
         retries = 3
 
         try:
-            with asyncio.timeout(timeout * retries):
+            async with asyncio.timeout(timeout * retries):
                 for _ in range(1):
                     discover_client.send(const.HEADER + const.COMMAND_DISCOVER)
                     while True:
                         addr = None
                         try:
-                            with asyncio.timeout(timeout):
+                            async with asyncio.timeout(timeout):
                                 (response, addr) = await discover_client.receive()
                         except asyncio.TimeoutError:
                             pass
@@ -599,7 +599,7 @@ class Hub:
         consecutive_timeouts = 0
         while self.handshake.is_set():
             try:
-                with asyncio.timeout(15):
+                async with asyncio.timeout(15):
                     response = await self.get_response()
                 consecutive_timeouts = 0
                 if len(response) > 0:
