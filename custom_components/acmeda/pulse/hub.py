@@ -599,7 +599,7 @@ class Hub:
         consecutive_timeouts = 0
         while self.handshake.is_set():
             try:
-                async with asyncio.timeout(15):
+                async with asyncio.timeout(10):
                     response = await self.get_response()
                 consecutive_timeouts = 0
                 if len(response) > 0:
