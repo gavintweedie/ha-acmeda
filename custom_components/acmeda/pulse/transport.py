@@ -115,24 +115,30 @@ class HubTransportTcp(HubTransportBase):
         self.reader = asyncio.StreamReader(loop=loop)
         self.protocol = asyncio.StreamReaderProtocol(self.reader, loop=loop)
 
-        self.transport, _ = await loop.create_connection(
-            lambda: self, self.host, self.port
-        )
+        try:
+            self.transport, _ = await loop.create_connection(
+                lambda: self, self.host, self.port
+            )
 
-        sock = self.transport.get_extra_info('socket')
-        if sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-            try:
-                sock.setsockopt(socket.SOL_TCP, socket.TCP_KEEPIDLE, 60)
-                sock.setsockopt(socket.SOL_TCP, socket.TCP_KEEPINTVL, 10)
-                sock.setsockopt(socket.SOL_TCP, socket.TCP_KEEPCNT, 3)
-                _LOGGER.debug(f"{self.host}: TCP keepalive enabled")
-            except (AttributeError, OSError):
-                _LOGGER.debug(f"{self.host}: TCP keepalive options not available")
+            sock = self.transport.get_extra_info('socket')
+            if sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                try:
+                    sock.setsockopt(socket.SOL_TCP, socket.TCP_KEEPIDLE, 60)
+                    sock.setsockopt(socket.SOL_TCP, socket.TCP_KEEPINTVL, 10)
+                    sock.setsockopt(socket.SOL_TCP, socket.TCP_KEEPCNT, 3)
+                    _LOGGER.debug(f"{self.host}: TCP keepalive enabled")
+                except (AttributeError, OSError):
+                    _LOGGER.debug(f"{self.host}: TCP keepalive options not available")
 
-        self.writer = asyncio.StreamWriter(
-            self.transport, self.protocol, self.reader, loop
-        )
+            self.writer = asyncio.StreamWriter(
+                self.transport, self.protocol, self.reader, loop
+            )
+        except Exception:
+            self.reader = None
+            self.protocol = None
+            self.transport = None
+            raise
 
     async def connect(self, host=None):
         """Init connection."""
@@ -140,25 +146,33 @@ class HubTransportTcp(HubTransportBase):
             self.host = host
 
         if self.writer:
-            _LOGGER.warning(f"{self.host}: Already connected.")
-            return
+            _LOGGER.debug(f"{self.host}: Stale writer found, cleaning up.")
+            await self.close()
 
         if self.connect_task and not self.connect_task.done():
-            _LOGGER.warning(f"{self.host}: Already connecting.")
+            _LOGGER.debug(f"{self.host}: Already connecting, waiting...")
+            await self.connect_task
         else:
             self.connect_task = asyncio.create_task(self.do_connection())
-
-        await self.connect_task
+            try:
+                await self.connect_task
+            except (TimeoutError, OSError):
+                self.connect_task = None
+                raise
+            except Exception:
+                self.connect_task = None
+                raise
 
     async def close(self):
         """Close the connection."""
         try:
             if self.writer:
                 self.writer.close()
-                await self.writer.wait_closed()
-                _LOGGER.debug(f"{self.host}: TCP buffer cleared.")
-        except (OSError, asyncio.TimeoutError) as inst:
-            _LOGGER.debug(f"{self.host}: Error closing writer: {inst}")
+                try:
+                    await asyncio.wait_for(self.writer.wait_closed(), timeout=2.0)
+                    _LOGGER.debug(f"{self.host}: TCP buffer cleared.")
+                except (OSError, asyncio.TimeoutError) as inst:
+                    _LOGGER.debug(f"{self.host}: Error closing writer: {inst}")
         except Exception as inst:
             _LOGGER.warning(f"{self.host}: Error closing writer cleanly: {inst}")
         finally:
@@ -187,7 +201,10 @@ class HubTransportTcp(HubTransportBase):
         """Receive from stream."""
         if self.writer.is_closing():
             raise NotConnectedException
-        return await self.reader.read(65535)
+        data = await self.reader.read(65535)
+        if not data:
+            raise NotConnectedException
+        return data
 
     def data_received(self, data):
         """Callback when data has been received."""
@@ -200,5 +217,7 @@ class HubTransportTcp(HubTransportBase):
 
     def connection_lost(self, exc):
         """Callback when a connection is lost."""
+        self.writer = None
+        self.transport = None
         self.protocol.connection_lost(exc)
         super().connection_lost(exc)

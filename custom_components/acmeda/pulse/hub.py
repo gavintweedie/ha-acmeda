@@ -649,7 +649,12 @@ class Hub:
             attempt = 0
             while attempt < retries:
                 self.command_event.clear()
-                self.protocol.send(buffer)
+                try:
+                    self.protocol.send(buffer)
+                except errors.NotConnectedException:
+                    attempt += 1
+                    _LOGGER.debug(f"{self.host}: command send failed (not connected), retrying")
+                    continue
 
                 try:
                     await asyncio.wait_for(self.command_event.wait(), timeout=timeout)
@@ -670,6 +675,17 @@ class Hub:
             except asyncio.TimeoutError:
                 _LOGGER.warning(f"{self.host}: Health-check timed out.")
 
+    async def _run_update(self):
+        """Run hub update, catching errors from fire-and-forget."""
+        try:
+            await self.update()
+        except errors.NotConnectedException:
+            _LOGGER.debug(f"{self.host}: update skipped (not connected)")
+        except errors.NotRunningException:
+            _LOGGER.debug(f"{self.host}: update skipped (not running)")
+        except Exception:
+            _LOGGER.exception(f"{self.host}: update failed")
+
     async def run(self):
         """Start hub by connecting then awaiting for messages.
 
@@ -683,7 +699,7 @@ class Hub:
             try:
                 _LOGGER.info(f"{self.host}: Connecting")
                 await self.connect()
-                self.async_add_job(self.update)
+                self.async_add_job(self._run_update)
                 await self.response_parser()
             except errors.CannotConnectException as inst:
                 _LOGGER.warning(f"{self.host}: Connect failed {inst}")
@@ -696,6 +712,7 @@ class Hub:
                 _LOGGER.warning(f"{self.host}: Unexpected protocol failure: {inst}")
             except Exception as inst:
                 _LOGGER.error(f"{self.host}: Uncaught exception occurred: {inst}")
+                await self.protocol.close()
                 self.protocol = transport_mod.HubTransportTcp(self.host)
             finally:
                 if self.handshake.is_set():
