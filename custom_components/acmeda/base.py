@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import aiopulse
-
 from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr, entity, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import ACMEDA_ENTITY_REMOVE, DOMAIN, LOGGER
+from .pulse import Roller
 
 
 class AcmedaBase(entity.Entity):
@@ -17,7 +16,7 @@ class AcmedaBase(entity.Entity):
     _attr_should_poll = False
     _attr_has_entity_name = True
 
-    def __init__(self, roller: aiopulse.Roller) -> None:
+    def __init__(self, roller: Roller) -> None:
         """Initialize the roller."""
         self.roller = roller
 

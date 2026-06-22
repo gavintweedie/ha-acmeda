@@ -5,27 +5,26 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
-import aiopulse
-
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import ACMEDA_ENTITY_REMOVE, ACMEDA_HUB_UPDATE, LOGGER
 from .helpers import update_devices
+from .pulse import Hub as PulseApi, Roller, UpdateType
 
 
 class PulseHub:
     """Manages a single Pulse Hub."""
 
-    api: aiopulse.Hub
+    api: PulseApi
 
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry) -> None:
         """Initialize the system."""
         self.config_entry = config_entry
         self.hass = hass
         self.tasks: list[asyncio.Task[None]] = []
-        self.current_rollers: dict[int, aiopulse.Roller] = {}
+        self.current_rollers: dict[int, Roller] = {}
         self.cleanup_callbacks: list[Callable[[], None]] = []
 
     @property
@@ -40,10 +39,12 @@ class PulseHub:
 
     async def async_setup(self, tries: int = 0) -> bool:
         """Set up a hub based on host parameter."""
-        self.api = hub = aiopulse.Hub(self.host)
+        self.api = hub = PulseApi(self.host)
 
         hub.callback_subscribe(self.async_notify_update)
-        self.tasks.append(asyncio.create_task(hub.run()))
+        task = asyncio.create_task(hub.run())
+        task.add_done_callback(self._handle_hub_task_error)
+        self.tasks.append(task)
 
         LOGGER.debug("Hub setup complete")
         return True
@@ -68,11 +69,20 @@ class PulseHub:
 
         return True
 
-    async def async_notify_update(self, update_type: aiopulse.UpdateType) -> None:
+    def _handle_hub_task_error(self, task: asyncio.Task) -> None:
+        """Log any unhandled exception from the hub run task."""
+        try:
+            task.result()
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            LOGGER.error("Hub run task failed: %s", exc)
+
+    async def async_notify_update(self, update_type: UpdateType) -> None:
         """Evaluate entities when hub reports that update has occurred."""
         LOGGER.debug("Hub %s updated", update_type.name)
 
-        if update_type == aiopulse.UpdateType.rollers:
+        if update_type == UpdateType.rollers:
             await update_devices(self.hass, self.config_entry, self.api.rollers)
             self.hass.config_entries.async_update_entry(
                 self.config_entry, title=self.title

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-import aiopulse
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_ID
 
 from .const import DOMAIN
+from .pulse import Hub as PulseHub
 
 
 class AcmedaFlowHandler(ConfigFlow, domain=DOMAIN):
@@ -20,7 +20,7 @@ class AcmedaFlowHandler(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         """Initialize the config flow."""
-        self.discovered_hubs: dict[str, aiopulse.Hub] | None = None
+        self.discovered_hubs: dict[str, PulseHub] | None = None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -39,9 +39,9 @@ class AcmedaFlowHandler(ConfigFlow, domain=DOMAIN):
         }
 
         # Find / discover hubs
-        hubs: list[aiopulse.Hub] = [
+        hubs: list[PulseHub] = [
             hub
-            async for hub in aiopulse.Hub.discover()
+            async for hub in PulseHub.discover()
             if hub.id not in already_configured
         ]
 
@@ -64,7 +64,7 @@ class AcmedaFlowHandler(ConfigFlow, domain=DOMAIN):
             ),
         )
 
-    async def async_create(self, hub: aiopulse.Hub) -> ConfigFlowResult:
+    async def async_create(self, hub: PulseHub) -> ConfigFlowResult:
         """Create the Acmeda Hub entry."""
         await self.async_set_unique_id(hub.id, raise_on_progress=False)
         return self.async_create_entry(title=hub.id, data={CONF_HOST: hub.host})
